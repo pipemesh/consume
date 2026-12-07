@@ -36,17 +36,70 @@ if [ "$code" != 200 ]; then
   exit 1
 fi
 
+sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+
+# An entry's digest as Pipemesh computes it (DESIGN-V142 §5): `file` and the
+# content, or `dir` and the sorted (path, sha256) list of its files.
+entry_digest() {
+  if [ -d "$1" ]; then
+    { printf 'dir\n'; (cd "$1" && find . -type f -print | LC_ALL=C sort | while IFS= read -r f; do
+      printf '%s\t%s\n' "${f#./}" "$(sha256 < "$f")"
+    done); } | sha256
+  else
+    { printf 'file\n'; cat "$1"; } | sha256
+  fi
+}
+
+# land <variable> <archive> <folder> <root> <digest>: the zstd'd tar unpacked
+# beside its folder (.pipemesh-artifacts/<job>/<key>, DESIGN-V155 §3.3) and
+# checked against the digest Pipemesh stored it with, then its one member
+# moved in: as the folder when a directory, into it when a file. The
+# folder is replaced whole, as in a hosted job.
+land() {
+  local lvar=$1 larchive=$2 lfolder=$3 lroot=$4 ldigest=$5 ltmp lgot
+  ltmp="$(dirname "$lfolder")/.unpacking-$(basename "$lfolder")"
+  rm -rf "$ltmp" && mkdir -p "$ltmp"
+  if ! zstd -d -c -q "$larchive" | tar -xf - -C "$ltmp"; then
+    echo "::error::$lvar: unpacking FAILED"; rm -rf "$ltmp"; return 1
+  fi
+  if [ ! -e "$ltmp/$lroot" ] && [ ! -L "$ltmp/$lroot" ]; then
+    echo "::error::$lvar: the archive holds no $lroot"; rm -rf "$ltmp"; return 1
+  fi
+  lgot="sha256:$(cd "$ltmp" && entry_digest "$lroot")"
+  if [ "$lgot" != "$ldigest" ]; then
+    echo "::error::$lvar: the archive holds $lgot, not the $ldigest it was stored as: refused"; rm -rf "$ltmp"; return 1
+  fi
+  rm -rf "$lfolder"
+  if [ -d "$ltmp/$lroot" ] && [ ! -L "$ltmp/$lroot" ]; then
+    mv "$ltmp/$lroot" "$lfolder"
+  else
+    mkdir -p "$lfolder" && mv "$ltmp/$lroot" "$lfolder/"
+  fi
+  rm -rf "$ltmp"
+}
+
 mkdir -p "$PM_PATH"
-while IFS=$'\t' read -r var type value digest url; do
+# A line per entry: variable, type, value, digest, then a file entry's
+# download URL, its folder and the path its archive holds (`-` otherwise).
+while IFS=$'\t' read -r var type value digest url folder root; do
   [ -n "$var" ] || continue
+  root=${root%$'\r'}
   if [ "$type" = file ]; then
-    if [[ "$url" == "$PM_URL"* ]]; then
-      curl -fsS -H "Authorization: Bearer $token" "$url" -o "$work/entry.tar.gz"
-    else
-      curl -fsS "$url" -o "$work/entry.tar.gz"
+    case "$folder" in
+      .pipemesh-artifacts/*/*) ;;
+      *) echo "::error::$PM_URL names no folder for $var: it predates .pipemesh-artifacts/ (DESIGN-V155), which this action needs"; exit 1 ;;
+    esac
+    if ! command -v zstd >/dev/null 2>&1; then
+      echo "::error::Pipemesh's archives are zstd'd tars and this runner has no zstd: install it (apt-get install zstd, brew install zstd) before this step"
+      exit 1
     fi
-    tar -xzf "$work/entry.tar.gz" -C "$PM_PATH"
-    if [ "$PM_PATH" != "." ]; then value="${PM_PATH%/}/$value"; fi
+    if [[ "$url" == "$PM_URL"* ]]; then
+      curl -fsS -H "Authorization: Bearer $token" "$url" -o "$work/entry.tar.zst"
+    else
+      curl -fsS "$url" -o "$work/entry.tar.zst"
+    fi
+    if [ "$PM_PATH" != "." ]; then folder="${PM_PATH%/}/$folder"; value="${PM_PATH%/}/$value"; fi
+    land "$var" "$work/entry.tar.zst" "$folder" "$root" "$digest"
   fi
   echo "$var=$value" >> "$GITHUB_ENV"
   echo "[pipemesh] $var=$value ($digest)"
