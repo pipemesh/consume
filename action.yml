@@ -10,7 +10,7 @@ inputs:
     required: false
     default: ""
   path:
-    description: Where file entries unpack. Default the workspace, where each lands at its own path.
+    description: Where .pipemesh-artifacts/ goes, each file entry in its own folder under it. Default the workspace.
     required: false
     default: "."
   pipemesh-url:

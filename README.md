@@ -1,10 +1,13 @@
 # pipemesh/consume
 
 Fetches what the Pipemesh job that dispatched this run consumes
-([DESIGN-V59 §7](https://pipemesh.io/docs)): file entries unpack at their
-own paths, and every entry becomes the variable the job's `consumes:`
-names — `APP: build/app` is `$APP` (a file's path, or `ref@digest` for
-an image).
+([DESIGN-V59 §7](https://pipemesh.io/docs)): every entry becomes the
+variable the job's `consumes:` names — `APP: build/app` is `$APP` — and a
+file entry lands where it does in a hosted job, in a folder of its own,
+`.pipemesh-artifacts/<job>/<key>/` (DESIGN-V155 §3.3): a directory is the
+folder, a file keeps its name inside it. `$APP` is that folder, or the
+file in it (`.pipemesh-artifacts/build/app/app.zip`); an image's is
+`ref@digest`.
 
 ```yaml
 # pipemesh.yaml
@@ -36,6 +39,15 @@ The run proves itself with its own GitHub OIDC token (hence `id-token:
 write`); the `pipemesh_run` input only names the job run. `with: artifacts:`
 narrows to some of the granted keys — a key the job's `consumes:` does not
 list is refused.
+
+- **Checked before it lands:** each archive is unpacked beside its folder
+  and its digest compared with the one Pipemesh stored; one that differs
+  fails the step and nothing lands.
+- **Needs `zstd`** on the runner: Pipemesh's archives are zstd'd tars
+  (DESIGN-V155 §3.7). GitHub's hosted runners have it; on your own,
+  install it (`apt-get install zstd`, `brew install zstd`).
+- **Needs** a Pipemesh instance from 2026-12 or later, which names each
+  entry's folder; an older one fails the step, saying so.
 
 ## Pipemesh's registry
 
