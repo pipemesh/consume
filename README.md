@@ -42,7 +42,8 @@ list is refused.
 
 - **Checked before it lands:** each archive is unpacked beside its folder
   and its digest compared with the one Pipemesh stored; one that differs
-  fails the step and nothing lands.
+  fails the step and nothing lands. A directory's digest counts its files
+  and its symbolic links.
 - **Needs `zstd`** on the runner: Pipemesh's archives are zstd'd tars
   (DESIGN-V155 §3.7). GitHub's hosted runners have it; on your own,
   install it (`apt-get install zstd`, `brew install zstd`).

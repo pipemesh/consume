@@ -38,16 +38,25 @@ fi
 
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
 
-# An entry's digest as Pipemesh computes it (DESIGN-V142 §5): `file` and the
-# content, or `dir` and the sorted (path, sha256) list of its files.
+# An entry's digest as Pipemesh computes it: `file` and the content, or
+# `dir` and the sorted list of its files (path, sha256) and symbolic links
+# (path, target).
 entry_digest() {
   if [ -d "$1" ]; then
-    { printf 'dir\n'; (cd "$1" && find . -type f -print | LC_ALL=C sort | while IFS= read -r f; do
-      printf '%s\t%s\n' "${f#./}" "$(sha256 < "$f")"
-    done); } | sha256
+    { printf 'dir\n'; (cd "$1" && { file_rows; link_rows; } | LC_ALL=C sort); } | sha256
   else
     { printf 'file\n'; cat "$1"; } | sha256
   fi
+}
+file_rows() {
+  find . -type f -print | while IFS= read -r f; do
+    printf '%s\t%s\n' "${f#./}" "$(sha256 < "$f")"
+  done
+}
+link_rows() {
+  find . -type l -print | while IFS= read -r f; do
+    printf '%s\t-> %s\n' "${f#./}" "$(readlink "$f")"
+  done
 }
 
 # land <variable> <archive> <folder> <root> <digest>: the zstd'd tar unpacked
